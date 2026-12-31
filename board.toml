@@ -349,8 +349,9 @@ ramdisk_max_bytes = 199229440
 "data_seed_tool" = "scripts/make-macos-data-seed.py"
 "skip_setup" = false
 # The persistent Data store sits below the 1 GiB log reserve at the end of userdata and must clear the root image
-# (16.4 GiB with OS, SystemOS, App and their .vroot tables). 215 GiB overlapped it by 36 MiB; 210 GiB leaves 5 GiB.
-"data_gib" = 210
+# (16.4 GiB with OS, SystemOS, App and their .vroot tables). The 8 GiB / 128 GB unit's userdata partition is
+# 112948129792 bytes (105.19 GiB), so 210 GiB would not fit; 87 GiB leaves about 0.8 GiB of guard.
+"data_gib" = 87
 # The owner apfs_boot_util for the read-only root container (launchd mount-phase-1/2), with apfs-boot-shim=1.
 "boot_shims" = true
 # The audio server plug-in as a macOS driver bundle in /Library/Audio/Plug-Ins/HAL (Library/ files of the addon).

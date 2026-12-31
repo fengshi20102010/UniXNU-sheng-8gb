@@ -160,7 +160,13 @@ jobs:
               echo "The release run failed before the seed step could run; see its log." >&2
               exit 1
             }
-            sudo python3 ../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/scripts/make-macos-data-seed.py "$DMG" "$SEED" --gib 210
+            # Keep the seed size in step with the board: the 8 GiB / 128 GB unit's userdata
+            # fits an 87 GiB Data store beside the 16.4 GiB root image and the 1 GiB log.
+            GIB=$(python3 -c "import tomllib; b=tomllib.load(open('board.toml','rb')); print(b['os_overrides']['macos-27.3-26C5035r']['payload']['runtime']['data_gib'])")
+            sudo python3 ../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/scripts/make-macos-data-seed.py "$DMG" "$SEED" --gib "$GIB"
+            # The seed step runs as root and leaves the runtime directory root-owned; the
+            # second release run writes runtime/request.json as the runner user.
+            sudo chown -R "$(id -u):$(id -g)" ../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime
             scripts/package.sh "${args[@]}"
           }
       - uses: actions/cache/save@v4
