@@ -1,9 +1,9 @@
-name: package
+name: package-macos-8gb
 
 # scripts/package.sh of this repository on a macOS runner, with the UniXNU and uefi-sheng
-# checkouts beside it, the layout board.toml names. The platform seed comes from the
-# repository secret UNIXNU_UNIQUE_CHIP_ID and is baked into the images, so the run's
-# artifacts belong to one device alone: download them, then delete the run.
+# checkouts beside it, the layout board.toml names. Adapted from the huanmeng workflow for the
+# 8 GiB macOS port: adds the macos-27.3 profile choice, defaults the platform seed to the public
+# 00000001 when no secret is set, and places the Data seed under the macOS runtime directory.
 
 on:
   workflow_dispatch:
@@ -11,12 +11,12 @@ on:
       os:
         description: "OS profile of the images"
         type: choice
-        options: ["27", "26", "17"]
-        default: "27"
+        options: ["macos-27.3", "27"]
+        default: "macos-27.3"
       init_data:
-        description: "Create a NEW installation seed if no saved seed exists (iPadOS 27 only)"
+        description: "Create a NEW installation seed if no saved seed exists (macos-27.3 / iPadOS 27)"
         type: boolean
-        default: false
+        default: true
       data_seed_url:
         description: "Optional original data.dbr URL for an existing installation; otherwise use the saved cache"
         type: string
@@ -71,42 +71,54 @@ jobs:
             [ -f "/opt/homebrew/opt/llvm/bin/$t" ] || [ -f "/opt/homebrew/opt/lld/bin/$t" ] || { echo "missing tool: $t"; ok=0; }
           done
           [ "$ok" = 1 ]
-      - name: platform seed
+      - name: resolve work dir
+        id: workdir
         env:
-          seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          OS_INPUT: ${{ inputs.os }}
         run: |
-          if ! [[ "$seed" =~ ^[0-9a-fA-F]{8}$ ]]; then
-            echo 'Set the repository secret UNIXNU_UNIQUE_CHIP_ID: the platform seed of the device, 8 hex digits.' >&2
-            exit 1
-          fi
-      - name: seed cache identity
+          case "$OS_INPUT" in
+            macos-27.3) WORK_DIR="UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos" ;;
+            27)         WORK_DIR="UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27" ;;
+            *) echo "unsupported os: $OS_INPUT" >&2; exit 1 ;;
+          esac
+          echo "work_dir=$WORK_DIR" >> "$GITHUB_OUTPUT"
+      - name: platform seed
         id: seed-key
         env:
-          SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          SECRET_SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
         run: |
-          python3 - <<'PY'
-          import hashlib, os
+          SEED="${SECRET_SEED:-00000001}"
+          if ! [[ "$SEED" =~ ^[0-9a-fA-F]{8}$ ]]; then
+            echo "unique_chip_id / UNIXNU_UNIQUE_CHIP_ID must be 8 hex digits, got '$SEED'" >&2
+            exit 1
+          fi
+          if [ -z "$SECRET_SEED" ]; then
+            echo "::notice::No UNIXNU_UNIQUE_CHIP_ID secret; using the public default platform seed 00000001."
+          fi
+          python3 - "$SEED" <<'PY'
+          import hashlib, os, sys
+          seed = sys.argv[1].lower()
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write('key=data-seed-v1-' + hashlib.sha256(os.environ['SEED'].encode()).hexdigest()[:16] + '\n')
+              out.write('seed=' + seed + '\n')
+              out.write('key=data-seed-v1-' + hashlib.sha256(seed.encode()).hexdigest()[:16] + '\n')
           PY
       - uses: actions/cache/restore@v4
         id: data-cache
-        if: inputs.os == '27'
         with:
           path: |
-            UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr
-            UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/inputs.json
+            ${{ steps.workdir.outputs.work_dir }}/runtime/data.dbr
+            ${{ steps.workdir.outputs.work_dir }}/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}
       - name: prepare preserved Data seed
-        if: inputs.os == '27'
         env:
           INIT_DATA: ${{ inputs.init_data }}
+          WORK_DIR: ${{ steps.workdir.outputs.work_dir }}
         run: |
           python3 - <<'PY'
           import hashlib, json, os, pathlib, urllib.request
-          inputs = json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())['inputs']
-          path = pathlib.Path('UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr')
-          url, digest = inputs.get('data_seed_url', ''), inputs.get('data_seed_sha256', '').lower()
+          inputs = json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text()).get('inputs', {})
+          path = pathlib.Path(os.environ['WORK_DIR']) / 'runtime/data.dbr'
+          url, digest = inputs.get('data_seed_url') or '', (inputs.get('data_seed_sha256') or '').strip().lower()
           if url:
               print('::add-mask::' + url)
               if not url.startswith('https://') or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):
@@ -125,32 +137,32 @@ jobs:
       - name: package
         working-directory: device
         env:
-          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-          GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
+          UNIXNU_LAB_PASSWORD: password
           INIT_DATA: ${{ inputs.init_data }}
           OS_PROFILE: ${{ inputs.os }}
         run: |
           args=(--os "$OS_PROFILE" --uefi ../uefi-sheng)
-          if [ "$OS_PROFILE" = 27 ] && [ "$INIT_DATA" = true ]; then
+          if [ "$INIT_DATA" = true ]; then
             args+=(--init-data)
           fi
           scripts/package.sh "${args[@]}"
       - uses: actions/cache/save@v4
-        if: always() && inputs.os == '27' && steps.data-cache.outputs.cache-hit != 'true' && hashFiles('UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr') != ''
+        if: always() && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.workdir.outputs.work_dir)) != ''
         with:
           path: |
-            UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr
-            UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/inputs.json
+            ${{ steps.workdir.outputs.work_dir }}/runtime/data.dbr
+            ${{ steps.workdir.outputs.work_dir }}/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}
       - name: installation seed backup
-        if: always() && inputs.os == '27' && hashFiles('UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27/runtime/data.dbr') != ''
+        if: always() && hashFiles(format('{0}/runtime/data.dbr', steps.workdir.outputs.work_dir)) != ''
         uses: actions/upload-artifact@v4
         with:
           name: installation-seed-${{ inputs.os }}
           retention-days: 1
           path: |
-            UniXNU/out/sheng/*/*/runtime/data.dbr
-            UniXNU/out/sheng/*/*/runtime/inputs.json
+            ${{ steps.workdir.outputs.work_dir }}/runtime/data.dbr
+            ${{ steps.workdir.outputs.work_dir }}/runtime/inputs.json
       - name: images
         uses: actions/upload-artifact@v4
         with:
@@ -158,7 +170,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: |
-            UniXNU/out/sheng/*/*/boot/boot.img
-            UniXNU/out/sheng/*/*/payload/payload.img
-            UniXNU/out/sheng/*/*/kernel/kernel.macho
-            UniXNU/out/sheng/*/*/package.manifest.json
+            ${{ steps.workdir.outputs.work_dir }}/boot/boot*.img
+            ${{ steps.workdir.outputs.work_dir }}/payload/payload.img
+            ${{ steps.workdir.outputs.work_dir }}/kernel/kernel.macho
+            ${{ steps.workdir.outputs.work_dir }}/package.manifest.json
