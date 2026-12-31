@@ -146,6 +146,10 @@ jobs:
           if [ "$INIT_DATA" = true ]; then
             args+=(--init-data)
           fi
+          # The Ath12kWifi userspace build expects the locked kernel sources and the
+          # supplicant archive under device/drivers/Ath12kWifi/deps; a fresh runner has
+          # none of them, so fetch them before the release runs.
+          (cd ../device/drivers/Ath12kWifi && python3 tools/fetch-sources.py)
           # The macOS Data seed must be created as root. The first release run downloads the
           # OS image and assembles the build tree, then stops to ask for the seed; create it
           # with the runner's passwordless sudo and run the release again.
