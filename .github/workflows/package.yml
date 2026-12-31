@@ -52,6 +52,11 @@ jobs:
           ref: ec496e3ff2d4edf7df3fb06800397f44d776820c # matching UEFI from the proven local 8 GiB build
           path: uefi-sheng
           submodules: recursive
+      - uses: actions/checkout@v4
+        with:
+          repository: zus12873/NativeMetal
+          ref: 075856095fb2deae8e5b3e92da80a7fcae8124ed # NativeMetal from the proven local 8 GiB build; the native GPU plugin compiles from this source
+          path: NativeMetal
       - name: tools
         run: |
           brew install dtc llvm lld cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup blacktop/tap/ipsw
@@ -62,6 +67,10 @@ jobs:
             echo "/opt/homebrew/opt/bison/bin"
           } >> "$GITHUB_PATH"
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          # build-native-metal-plugin.py resolves the NativeMetal source through
+          # NATIVE_METAL_DIR; without it the boot runtime looks next to the work dir.
+          echo "NATIVE_METAL_DIR=$GITHUB_WORKSPACE/NativeMetal" >> "$GITHUB_ENV"
+          echo "UNIXNU_NATIVEMETAL_DIR=$GITHUB_WORKSPACE/NativeMetal" >> "$GITHUB_ENV"
           # Fail fast, naming the tool, before forty minutes of build.
           ok=1
           for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
@@ -101,7 +110,7 @@ jobs:
           seed = sys.argv[1].lower()
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               out.write('seed=' + seed + '\n')
-              out.write('key=data-seed-v1-' + hashlib.sha256(seed.encode()).hexdigest()[:16] + '\n')
+              out.write('key=data-seed-v2-' + hashlib.sha256(seed.encode()).hexdigest()[:16] + '\n')
           PY
       - uses: actions/cache/restore@v4
         id: data-cache
@@ -159,8 +168,14 @@ jobs:
           # OS image and assembles the build tree, then stops to ask for the seed; create it
           # with the runner's passwordless sudo and run the release again.
           scripts/package.sh "${args[@]}" || {
-            DMG=$(ls ../UniXNU/out/ipsw/*/*.dmg | head -n 1)
+            # The largest DMG under out/ipsw is the macOS OS volume; the smaller ones
+            # (ramdisk, recovery) are not system volumes and break the seed step.
+            DMG=$(ls -S ../UniXNU/out/ipsw/*/*.dmg | head -n 1)
             SEED=../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
+            # A sub-1 GiB data.dbr is a stale attempt seeded from a wrong DMG; drop it.
+            if [ -f "$SEED" ] && [ "$(stat -f%z "$SEED")" -lt 1073741824 ]; then
+              rm -f "$SEED"
+            fi
             [ -f "$DMG" ] && [ -f ../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/scripts/make-macos-data-seed.py ] || {
               echo "The release run failed before the seed step could run; see its log." >&2
               exit 1
