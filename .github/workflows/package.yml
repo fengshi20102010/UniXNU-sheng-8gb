@@ -322,6 +322,7 @@ jobs:
         with:
           path: device/.cache/firmware/qcom/sm8550/sheng
           key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
+      - uses: actions/cache/save@v4
         if: always() && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.workdir.outputs.work_dir)) != ''
         with:
           path: |
