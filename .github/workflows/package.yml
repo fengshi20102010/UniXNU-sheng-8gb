@@ -146,14 +146,6 @@ jobs:
           # in board.toml names this key.
           path: device/.cache/firmware/qcom/sm8550/sheng
           key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
-      - uses: actions/cache/restore@v4
-        id: fp-tas-cache
-        with:
-          # Two stock signed TAs (fpcsheng.mbn, keymint.mbn) the public mirror does not
-          # carry; extracted from the pinned official fastboot archive, whose SHA-256
-          # in board.toml names this key.
-          path: device/.cache/firmware/qcom/sm8550/sheng
-          key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
       - name: prepare preserved Data seed
         env:
           INIT_DATA: ${{ inputs.init_data }}
@@ -330,12 +322,6 @@ jobs:
         with:
           path: device/.cache/firmware/qcom/sm8550/sheng
           key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
-      - uses: actions/cache/save@v4
-        if: always() && steps.fp-tas-cache.outputs.cache-hit != 'true' && hashFiles('device/.cache/firmware/qcom/sm8550/sheng/fpcsheng.mbn') != '' && hashFiles('device/.cache/firmware/qcom/sm8550/sheng/keymint.mbn') != ''
-        with:
-          path: device/.cache/firmware/qcom/sm8550/sheng
-          key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
-      - uses: actions/cache/save@v4
         if: always() && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.workdir.outputs.work_dir)) != ''
         with:
           path: |
