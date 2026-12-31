@@ -146,7 +146,19 @@ jobs:
           if [ "$INIT_DATA" = true ]; then
             args+=(--init-data)
           fi
-          scripts/package.sh "${args[@]}"
+          # The macOS Data seed must be created as root. The first release run downloads the
+          # OS image and assembles the build tree, then stops to ask for the seed; create it
+          # with the runner's passwordless sudo and run the release again.
+          scripts/package.sh "${args[@]}" || {
+            DMG=$(ls ../UniXNU/out/ipsw/*/*.dmg | head -n 1)
+            SEED=../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
+            [ -f "$DMG" ] && [ -f ../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/scripts/make-macos-data-seed.py ] || {
+              echo "The release run failed before the seed step could run; see its log." >&2
+              exit 1
+            }
+            sudo python3 ../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/scripts/make-macos-data-seed.py "$DMG" "$SEED" --gib 210
+            scripts/package.sh "${args[@]}"
+          }
       - uses: actions/cache/save@v4
         if: always() && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.workdir.outputs.work_dir)) != ''
         with:
