@@ -138,6 +138,22 @@ jobs:
             ${{ steps.workdir.outputs.work_dir }}/runtime/data.dbr
             ${{ steps.workdir.outputs.work_dir }}/runtime/inputs.json
           key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}
+      - uses: actions/cache/restore@v4
+        id: fp-tas-cache
+        with:
+          # Two stock signed TAs (fpcsheng.mbn, keymint.mbn) the public mirror does not
+          # carry; extracted from the pinned official fastboot archive, whose SHA-256
+          # in board.toml names this key.
+          path: device/.cache/firmware/qcom/sm8550/sheng
+          key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
+      - uses: actions/cache/restore@v4
+        id: fp-tas-cache
+        with:
+          # Two stock signed TAs (fpcsheng.mbn, keymint.mbn) the public mirror does not
+          # carry; extracted from the pinned official fastboot archive, whose SHA-256
+          # in board.toml names this key.
+          path: device/.cache/firmware/qcom/sm8550/sheng
+          key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
       - name: prepare preserved Data seed
         env:
           INIT_DATA: ${{ inputs.init_data }}
@@ -163,6 +179,59 @@ jobs:
           if not path.is_file() and os.environ['INIT_DATA'] != 'true':
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
+      - name: fingerprint TAs
+        working-directory: device
+        run: |
+          # payload.runtime.fingerprint stages two stock signed TAs the public mirror
+          # does not carry; stream them out of the pinned official fastboot archive
+          # (board.toml [firmware.image]) and verify them against
+          # firmware/fingerprint/manifest.json before the release runs.
+          if [ -f .cache/firmware/qcom/sm8550/sheng/fpcsheng.mbn ] && [ -f .cache/firmware/qcom/sm8550/sheng/keymint.mbn ]; then
+            echo "fingerprint TAs already staged"
+            exit 0
+          fi
+          python3 scripts/download-sheng-firmware.py --connections 32
+          python3 - <<'PY'
+          import gzip, hashlib, json, shutil, subprocess, tarfile, tomllib, urllib.request
+          from pathlib import Path
+          img = tomllib.load(open('board.toml', 'rb'))['firmware']['image']
+          archive = Path('.cache/firmware/sheng') / img['url'].rsplit('/', 1)[1]
+          out = Path('.cache/firmware/qcom/sm8550/sheng')
+          out.mkdir(parents=True, exist_ok=True)
+          manifest = json.loads(Path('firmware/fingerprint/manifest.json').read_text())['files']
+          keymint = nonhlos = False
+          with gzip.open(archive, 'rb') as inflated, tarfile.open(fileobj=inflated, mode='r|', bufsize=1024 * 1024) as stream:
+              for member in stream:
+                  if not member.isfile():
+                      continue
+                  name = Path(member.name).name.lower()
+                  if name == 'keymint.mbn' and not keymint:
+                      (out / 'keymint.mbn').write_bytes(stream.extractfile(member).read())
+                      keymint = True
+                  elif name == 'non-hlos.bin' and not nonhlos:
+                      with open('/tmp/NON-HLOS.bin', 'wb') as dst:
+                          shutil.copyfileobj(stream.extractfile(member), dst, 1024 * 1024)
+                      nonhlos = True
+                  if keymint and nonhlos:
+                      break
+          if not (keymint and nonhlos):
+              raise SystemExit('keymint.mbn or NON-HLOS.bin not found in the firmware archive')
+          tool = Path('/tmp/extract-fpcsheng.py')
+          urllib.request.urlretrieve('https://raw.githubusercontent.com/UniXNU/UniXNU-sheng/d08f67e108e3a123ad42b42c308fbc417da20951/scripts/extract-fpcsheng.py', tool)
+          if hashlib.sha256(tool.read_bytes()).hexdigest() != 'f2dcd5998551b26fdf684274114ecf568efef927745b181d66f27db2dae0f78c':
+              raise SystemExit('extract-fpcsheng.py hash mismatch')
+          # extract-fpcsheng.py writes fpcsheng.mbn to the current working directory.
+          subprocess.run(['python3', str(tool), '/tmp/NON-HLOS.bin'], check=True, cwd=out)
+          for name in ('fpcsheng.mbn', 'keymint.mbn'):
+              data = (out / name).read_bytes()
+              expected = manifest[name]
+              if len(data) != expected['bytes'] or hashlib.sha256(data).hexdigest() not in [expected['sha256']] + list(expected.get('alt_sha256', [])):
+                  raise SystemExit('fingerprint TA identity mismatch: ' + name)
+          print('fingerprint TAs staged and verified')
+          PY
+          # The 7.6 GiB archive is not needed again; free the disk for the release.
+          ARCHIVE=$(python3 -c "import tomllib; print(tomllib.load(open('board.toml','rb'))['firmware']['image']['url'].rsplit('/', 1)[1])")
+          rm -f ".cache/firmware/sheng/$ARCHIVE" ".cache/firmware/sheng/$ARCHIVE.ranges.json" ".cache/firmware/sheng/$ARCHIVE.part" /tmp/NON-HLOS.bin
       - name: package
         working-directory: device
         env:
@@ -183,6 +252,54 @@ jobs:
           # firmware listed in proprietary-files.txt; extract it from the public
           # mirror into device/.cache/firmware before the release runs.
           python3 scripts/extract-files.py --device .
+          # payload.runtime.fingerprint stages two stock signed TAs the public mirror does
+          # not carry; stream them out of the pinned official fastboot archive
+          # (board.toml [firmware.image]) and verify them against
+          # firmware/fingerprint/manifest.json before the release runs.
+          if [ ! -f .cache/firmware/qcom/sm8550/sheng/fpcsheng.mbn ] || [ ! -f .cache/firmware/qcom/sm8550/sheng/keymint.mbn ]; then
+            python3 scripts/download-sheng-firmware.py --connections 32
+            python3 - <<'PY'
+            import gzip, hashlib, json, shutil, subprocess, tarfile, tomllib, urllib.request
+            from pathlib import Path
+            img = tomllib.load(open('board.toml', 'rb'))['firmware']['image']
+            archive = Path('.cache/firmware/sheng') / img['url'].rsplit('/', 1)[1]
+            out = Path('.cache/firmware/qcom/sm8550/sheng')
+            out.mkdir(parents=True, exist_ok=True)
+            manifest = json.loads(Path('firmware/fingerprint/manifest.json').read_text())['files']
+            keymint = nonhlos = False
+            with gzip.open(archive, 'rb') as inflated, tarfile.open(fileobj=inflated, mode='r|', bufsize=1024 * 1024) as stream:
+                for member in stream:
+                    if not member.isfile():
+                        continue
+                    name = Path(member.name).name.lower()
+                    if name == 'keymint.mbn' and not keymint:
+                        (out / 'keymint.mbn').write_bytes(stream.extractfile(member).read())
+                        keymint = True
+                    elif name == 'non-hlos.bin' and not nonhlos:
+                        with open('/tmp/NON-HLOS.bin', 'wb') as dst:
+                            shutil.copyfileobj(stream.extractfile(member), dst, 1024 * 1024)
+                        nonhlos = True
+                    if keymint and nonhlos:
+                        break
+            if not (keymint and nonhlos):
+                raise SystemExit('keymint.mbn or NON-HLOS.bin not found in the firmware archive')
+            tool = Path('/tmp/extract-fpcsheng.py')
+            urllib.request.urlretrieve('https://raw.githubusercontent.com/UniXNU/UniXNU-sheng/d08f67e108e3a123ad42b42c308fbc417da20951/scripts/extract-fpcsheng.py', tool)
+            if hashlib.sha256(tool.read_bytes()).hexdigest() != 'f2dcd5998551b26fdf684274114ecf568efef927745b181d66f27db2dae0f78c':
+                raise SystemExit('extract-fpcsheng.py hash mismatch')
+            # extract-fpcsheng.py writes fpcsheng.mbn to the current working directory.
+            subprocess.run(['python3', str(tool), '/tmp/NON-HLOS.bin'], check=True, cwd=out)
+            for name in ('fpcsheng.mbn', 'keymint.mbn'):
+                data = (out / name).read_bytes()
+                expected = manifest[name]
+                if len(data) != expected['bytes'] or hashlib.sha256(data).hexdigest() not in [expected['sha256']] + list(expected.get('alt_sha256', [])):
+                    raise SystemExit('fingerprint TA identity mismatch: ' + name)
+            print('fingerprint TAs staged and verified')
+            PY
+            # The 7.6 GiB archive is not needed again; free the disk for the release.
+            ARCHIVE=$(python3 -c "import tomllib; print(tomllib.load(open('board.toml','rb'))['firmware']['image']['url'].rsplit('/', 1)[1])")
+            rm -f ".cache/firmware/sheng/$ARCHIVE" ".cache/firmware/sheng/$ARCHIVE.ranges.json" ".cache/firmware/sheng/$ARCHIVE.part" /tmp/NON-HLOS.bin
+          fi
           # The macOS Data seed must be created as root. The first release run downloads the
           # OS image and assembles the build tree, then stops to ask for the seed; create it
           # with the runner's passwordless sudo and run the release again.
@@ -208,6 +325,16 @@ jobs:
             sudo chown -R "$(id -u):$(id -g)" ../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime
             scripts/package.sh "${args[@]}"
           }
+      - uses: actions/cache/save@v4
+        if: always() && steps.fp-tas-cache.outputs.cache-hit != 'true' && hashFiles('device/.cache/firmware/qcom/sm8550/sheng/fpcsheng.mbn') != '' && hashFiles('device/.cache/firmware/qcom/sm8550/sheng/keymint.mbn') != ''
+        with:
+          path: device/.cache/firmware/qcom/sm8550/sheng
+          key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
+      - uses: actions/cache/save@v4
+        if: always() && steps.fp-tas-cache.outputs.cache-hit != 'true' && hashFiles('device/.cache/firmware/qcom/sm8550/sheng/fpcsheng.mbn') != '' && hashFiles('device/.cache/firmware/qcom/sm8550/sheng/keymint.mbn') != ''
+        with:
+          path: device/.cache/firmware/qcom/sm8550/sheng
+          key: fingerprint-tas-v1-c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed
       - uses: actions/cache/save@v4
         if: always() && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.workdir.outputs.work_dir)) != ''
         with:
