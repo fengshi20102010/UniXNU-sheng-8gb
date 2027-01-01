@@ -231,7 +231,15 @@ jobs:
           UNIXNU_LAB_PASSWORD: password
           INIT_DATA: ${{ inputs.init_data }}
           OS_PROFILE: ${{ inputs.os }}
+          WORK_DIR: ${{ steps.workdir.outputs.work_dir }}
         run: |
+          # The 8 GiB prelink has a fixed __PRELINK_TEXT hole for the kernel's
+          # __TEXT (constants and strings). The runner's long absolute source
+          # paths in __FILE__ overflow that hole by about 3 KiB, so shorten them
+          # the same way the 4K baseline build does. Keep every warning flag the
+          # XNU script otherwise supplies as its default.
+          TREE="$GITHUB_WORKSPACE/$WORK_DIR/tree"
+          export XNU_EXTRA_CFLAGS="-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -fmacro-prefix-map=$TREE/.cache/xnu-work=xnu -fmacro-prefix-map=$TREE=."
           args=(--os "$OS_PROFILE" --uefi ../uefi-sheng)
           if [ "$INIT_DATA" = true ]; then
             args+=(--init-data)
