@@ -317,6 +317,14 @@ jobs:
             sudo chown -R "$(id -u):$(id -g)" ../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime
             scripts/package.sh "${args[@]}"
           }
+      - name: upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ inputs.os }}
+          retention-days: 3
+          if-no-files-found: ignore
+          path: UniXNU/out/**/logs/*.log
       - uses: actions/cache/save@v4
         if: always() && steps.fp-tas-cache.outputs.cache-hit != 'true' && hashFiles('device/.cache/firmware/qcom/sm8550/sheng/fpcsheng.mbn') != '' && hashFiles('device/.cache/firmware/qcom/sm8550/sheng/keymint.mbn') != ''
         with:
