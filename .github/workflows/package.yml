@@ -287,7 +287,7 @@ jobs:
                 if len(data) != expected['bytes'] or hashlib.sha256(data).hexdigest() not in [expected['sha256']] + list(expected.get('alt_sha256', [])):
                     raise SystemExit('fingerprint TA identity mismatch: ' + name)
             print('fingerprint TAs staged and verified')
-            PY
+          PY
             # The 7.6 GiB archive is not needed again; free the disk for the release.
             ARCHIVE=$(python3 -c "import tomllib; print(tomllib.load(open('board.toml','rb'))['firmware']['image']['url'].rsplit('/', 1)[1])")
             rm -f ".cache/firmware/sheng/$ARCHIVE" ".cache/firmware/sheng/$ARCHIVE.ranges.json" ".cache/firmware/sheng/$ARCHIVE.part" /tmp/NON-HLOS.bin
