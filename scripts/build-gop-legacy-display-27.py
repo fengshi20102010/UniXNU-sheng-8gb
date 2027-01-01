@@ -327,7 +327,11 @@ def compile_cpp(src, dst, extra=()):
         i += 1
     cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
             '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]
-    run(cmd, cwd=r['directory'])
+    try:
+        run(cmd, cwd=r['directory'], stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as exc:
+        sys.stderr.write((exc.output or b'').decode('utf-8', errors='replace'))
+        raise
 
 
 def compile_c(src, dst, recipe='osfmk/DEVELOPMENT/startup.o.json'):
